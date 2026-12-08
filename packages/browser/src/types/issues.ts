@@ -12,6 +12,14 @@ export interface PerformanceIssueThresholdOptions {
 }
 
 /**
+ * Slow fetch detector options.
+ */
+export interface SlowFetchOptions extends PerformanceIssueThresholdOptions {
+  /** Skip reporting requests whose URL matches this predicate. */
+  ignoreUrl?: (url: URL) => boolean;
+}
+
+/**
  * Performance issues configuration.
  */
 export interface PerformanceIssuesOptions {
@@ -41,6 +49,14 @@ export interface PerformanceIssuesOptions {
    * @default false
    */
   longAnimationFrames?: boolean | PerformanceIssueThresholdOptions;
+
+  /**
+   * Report fetch calls that settle at or above the configured threshold.
+   * Pass `true` for the default threshold of 3000ms, or an options object.
+   *
+   * @default false
+   */
+  slowFetch?: boolean | SlowFetchOptions;
 }
 
 /**
@@ -185,6 +201,7 @@ export const PERFORMANCE_ISSUE_ADDON_KEYS = {
   longTask: 'Long Task',
   longFrame: 'Long Frame',
   webVitals: 'Web Vitals',
+  slowFetch: 'Slow Fetch',
 } as const;
 
 /** Union of {@link PERFORMANCE_ISSUE_ADDON_KEYS} values. */

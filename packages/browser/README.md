@@ -13,7 +13,7 @@ Former it was named [@hawk.so/javascript](https://www.npmjs.com/package/@hawk.so
 - 🛡️ Sensitive data filtering
 - 🌟 Source maps consuming
 - 💬 Console logs tracking
-- 🧊 Performance issues detection (Long Tasks + Long Animation Frames)
+- 🧊 Performance issues detection (Long Tasks, Long Animation Frames, and slow fetch requests)
 - 📊 Web Vitals issues monitoring
 - <img src="https://cdn.svglogos.dev/logos/vue.svg" width="16" height="16"> &nbsp;Vue support
 - <img src="https://cdn.svglogos.dev/logos/react.svg" width="16" height="16">  &nbsp;React support
@@ -246,6 +246,7 @@ The `issues` option configures automatic performance and error tracking.
 | **Web Vitals** | `issues.webVitals` | custom `reportPoorAbove` per metric | Core Web Vitals that pass Hawk report thresholds (`LCP`, `FCP`, `TTFB`, `INP`, `CLS`) |
 | **Long Tasks** | `issues.longTasks` | `100 ms` | Tasks with identifiable container (`containerSrc`, `containerId`, or `containerName`) |
 | **Long Animation Frames** | `issues.longAnimationFrames` | `300 ms` | Frames where at least one script attribution has `sourceURL`, `sourceFunctionName`, or `invoker` |
+| **Slow Fetch** | `issues.slowFetch` | `3000 ms` | HTTP `fetch()` calls that take at least the configured threshold to settle |
 
 Default `issues` behavior (when omitted or set to `{}`): performance detectors are off, global error listeners are on.
 
@@ -254,13 +255,14 @@ issues: {
   errors: true,
   webVitals: false,
   longTasks: false,
-  longAnimationFrames: false
+  longAnimationFrames: false,
+  slowFetch: false
 }
 ```
 
 Pass `true` or an options object for any detector you want. If the browser does not support a specific Performance API (`longtask`, `long-animation-frame`), the corresponding detector is silently skipped.
 
-Performance data is transmitted in the event **addons** (keys: `Long Task`, `Long Animation Frame`, `Web Vitals`).
+Performance data is transmitted in the event **addons** (keys `Long Task`, `Long Frame`, `Web Vitals`, and `Slow Fetch`).
 
 > [!WARNING]
 > To avoid overloading your event list, set a Grouping Pattern in Project Settings to merge all `Long Task: ...` / `Long Animation Frame: ...` issues.
@@ -306,9 +308,26 @@ const hawk = new HawkCatcher({
 
 `web-vitals` is included in the SDK dependencies — no extra installation required.
 
+### Slow Fetch
+
+Set `issues.slowFetch` to `true` to report requests that take at least 3 seconds, or pass `{ thresholdMs }` to set a custom threshold. The SDK replaces `window.fetch` with a wrapper shared by slow fetch tracking and breadcrumbs. Tracking also works with `breadcrumbs: false`.
+
+```js
+const hawk = new HawkCatcher({
+  token: 'INTEGRATION_TOKEN',
+  issues: {
+    slowFetch: { thresholdMs: 2000 }
+  }
+});
+```
+
+The SDK measures from the `fetch()` call until the response headers arrive or the promise rejects. The `Slow Fetch` addon includes the method, duration, request URL with the query and fragment removed, and HTTP status when available. Events pass through `beforeSend`.
+
+Requests started synchronously by a custom transport's `send()` are excluded. If your transport starts its request after an `await`, use `ignoreUrl` to exclude its endpoint, for example `slowFetch: { ignoreUrl: (url) => url.pathname === '/hawk-events' }`.
+
 ### Disabling
 
-Disable **all** automatic issue tracking (errors, Web Vitals, Long Tasks, LoAF).
+Disable **all** automatic issue tracking (errors, Web Vitals, Long Tasks, LoAF, and Slow Fetch).
 Manual sending via `hawk.send()` still works:
 
 ```js

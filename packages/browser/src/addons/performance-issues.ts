@@ -1,6 +1,7 @@
 import type { Json, JsonNode } from '@hawk.so/types';
 import { Sanitizer } from '@hawk.so/core';
 import { onCLS, onINP, onLCP, onFCP, onTTFB } from 'web-vitals';
+import { BrowserBreadcrumbStore } from './breadcrumbs';
 import {
   isPerformanceIssueDetectorEnabled,
   PERFORMANCE_ISSUE_ADDON_KEYS,
@@ -9,6 +10,7 @@ import {
   type LoAFEntry,
   type LoAFScript,
   type LongTaskPerformanceEntry,
+  type SlowFetchOptions,
   type WebVitalName,
   type WebVitalMetric,
   type WebVitalOptions,
@@ -20,6 +22,9 @@ export const DEFAULT_LONG_TASK_THRESHOLD_MS = 100;
 
 /** Default threshold for Long Animation Frames detector (ms). */
 export const DEFAULT_LOAF_THRESHOLD_MS = 300;
+
+/** Default threshold for the slow fetch detector (ms). */
+const DEFAULT_SLOW_FETCH_THRESHOLD_MS = 3000;
 
 /**
  * Hard lower bound for custom detector thresholds (in ms).
@@ -274,7 +279,7 @@ function supportsEntryType(type: string): boolean {
 /**
  * Performance issues monitor.
  *
- * Observes browser Performance API entries and Web Vitals metrics,
+ * Observes browser Performance API entries, Web Vitals metrics and fetch calls,
  * validates them against configured thresholds and filtering rules,
  * and emits structured {@link PerformanceIssueEvent} payloads.
  *
@@ -282,12 +287,13 @@ function supportsEntryType(type: string): boolean {
  * - **Long Tasks** — cross-origin / iframe tasks with identifiable container
  * - **Long Animation Frames** — frames with at least one identifiable script
  * - **Web Vitals** — poor-rated Core Web Vitals (LCP, FCP, TTFB, INP, CLS)
+ * - **Slow Fetch** — fetch calls that settle at or above the configured threshold
  */
 export class PerformanceIssuesMonitor {
   /**
    * Initializes enabled detectors based on the provided options.
    *
-   * @param options - detector configuration (longTasks, longAnimationFrames, webVitals)
+   * @param options - detector configuration
    * @param onIssue - callback invoked for each detected performance issue
    */
   public init(options: PerformanceIssuesOptions, onIssue: (event: PerformanceIssueEvent) => void): void {
@@ -334,6 +340,10 @@ export class PerformanceIssuesMonitor {
 
     if (isPerformanceIssueDetectorEnabled(options.webVitals)) {
       this.observeWebVitals(onIssue, typeof options.webVitals === 'object' ? options.webVitals : undefined);
+    }
+
+    if (isPerformanceIssueDetectorEnabled(options.slowFetch)) {
+      this.observeSlowFetch(onIssue, typeof options.slowFetch === 'object' ? options.slowFetch : undefined);
     }
   }
 
@@ -389,5 +399,41 @@ export class PerformanceIssuesMonitor {
     onLCP(report);
     onFCP(report);
     onTTFB(report);
+  }
+
+  /**
+   * Reports slow HTTP fetch calls when their promises settle.
+   *
+   * @param onIssue - callback invoked for each slow fetch
+   * @param options - threshold and optional URL filter
+   */
+  private observeSlowFetch(onIssue: (event: PerformanceIssueEvent) => void, options?: SlowFetchOptions): void {
+    const custom = options?.thresholdMs;
+    const thresholdMs = Math.max(MIN_REPORTABLE_ISSUE_THRESHOLD_MS,
+      typeof custom === 'number' && Number.isFinite(custom) ? Math.round(custom) : DEFAULT_SLOW_FETCH_THRESHOLD_MS);
+
+    BrowserBreadcrumbStore.getInstance().trackSlowFetch((timing) => {
+      if (timing.durationMs < thresholdMs) {
+        return;
+      }
+
+      const url = new URL(timing.url, timing.baseUrl);
+
+      if ((url.protocol !== 'https:' && url.protocol !== 'http:') || options?.ignoreUrl?.(url)) {
+        return;
+      }
+
+      onIssue({
+        title: `Slow Fetch — ${timing.method} ${url.pathname}`,
+        addons: {
+          [PERFORMANCE_ISSUE_ADDON_KEYS.slowFetch]: sanitizeIssuePayload([
+            ['url', `${url.origin}${url.pathname}`],
+            ['method', timing.method],
+            ['durationMs', Math.round(timing.durationMs)],
+            ['statusCode', timing.response?.status],
+          ]),
+        },
+      });
+    });
   }
 }

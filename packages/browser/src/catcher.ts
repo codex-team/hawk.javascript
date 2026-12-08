@@ -1,12 +1,12 @@
 import './modules/element-sanitizer';
 import Socket from './modules/socket';
-import type { HawkInitialSettings } from './types';
+import type { HawkInitialSettings, Transport } from './types';
 import { isPerformanceIssueDetectorEnabled } from './types/issues';
 import { VueIntegration } from './integrations/vue';
 import type { VueIntegrationAddons } from '@hawk.so/types';
 import type { JavaScriptCatcherIntegrations } from '@/types';
 import { ConsoleCatcher } from './addons/consoleCatcher';
-import { BrowserBreadcrumbStore } from './addons/breadcrumbs';
+import { BrowserBreadcrumbStore, markTransportFetches } from './addons/breadcrumbs';
 import { BaseCatcher, HawkUserManager, isLoggerSet, log, setLogger, decodeIntegrationId } from '@hawk.so/core';
 import { HawkLocalStorage } from './utils/hawk-local-storage';
 import { createBrowserLogger } from './utils/logger';
@@ -99,9 +99,15 @@ export default class Catcher extends BaseCatcher<typeof Catcher.type> {
      * WebSocket decorator by default, or custom via {@link settings.transport}
      * No-op when token is missing
      */
-    const transport = !token
-      ? { send: (): Promise<void> => Promise.resolve() }
-      : settings.transport ?? new Socket({
+    const customTransport = settings.transport;
+    let transport: Transport;
+
+    if (!token) {
+      transport = { send: (): Promise<void> => Promise.resolve() };
+    } else if (customTransport) {
+      transport = { send: (message) => markTransportFetches(() => customTransport.send(message)) };
+    } else {
+      transport = new Socket({
         collectorEndpoint: settings.collectorEndpoint || `wss://${decodeIntegrationId(token)}.k1.hawk.so:443/ws`,
         connectionIdleMs: settings.reconnectionTimeout,
         onClose(): void {
@@ -111,6 +117,7 @@ export default class Catcher extends BaseCatcher<typeof Catcher.type> {
           );
         },
       });
+    }
 
     let breadcrumbStore: BrowserBreadcrumbStore | null = null;
 
@@ -224,7 +231,7 @@ export default class Catcher extends BaseCatcher<typeof Catcher.type> {
   /**
    * Configure issues-related features:
    * - global errors handling
-   * - performance issue detectors (Long Tasks / LoAF)
+   * - performance issue detectors
    *
    * @param settings - catcher settings for global error handling and performance issue detection
    */
@@ -237,7 +244,8 @@ export default class Catcher extends BaseCatcher<typeof Catcher.type> {
     const shouldHandleGlobalErrors = settings.disableGlobalErrorsHandling !== true && issues.errors !== false;
     const shouldDetectPerformanceIssues = isPerformanceIssueDetectorEnabled(issues.longTasks)
       || isPerformanceIssueDetectorEnabled(issues.longAnimationFrames)
-      || isPerformanceIssueDetectorEnabled(issues.webVitals);
+      || isPerformanceIssueDetectorEnabled(issues.webVitals)
+      || isPerformanceIssueDetectorEnabled(issues.slowFetch);
 
     if (shouldHandleGlobalErrors) {
       this.initGlobalHandlers();
