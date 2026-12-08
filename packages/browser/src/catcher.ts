@@ -226,7 +226,7 @@ export default class Catcher extends BaseCatcher<typeof Catcher.type> {
    * - global errors handling
    * - performance issue detectors (Long Tasks / LoAF)
    *
-   * @param settings
+   * @param settings - catcher settings for global error handling and performance issue detection
    */
   private configureIssues(settings: HawkInitialSettings): void {
     if (settings.issues === false) {

@@ -22,7 +22,7 @@ export class ConsoleOutputAddonMessageProcessor implements MessageProcessor<'err
    * Skips if log stack is empty.
    *
    * @param payload - event message payload to enrich
-   * @returns modified payload with console logs attached, or original payload unchanged
+   * @returns {ProcessingPayload<'errors/javascript'>} payload enriched with any captured console logs
    */
   public apply(
     payload: ProcessingPayload<'errors/javascript'>
