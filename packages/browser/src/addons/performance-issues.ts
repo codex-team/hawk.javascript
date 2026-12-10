@@ -101,23 +101,6 @@ function isReportableLoAF(loaf: LoAFEntry, thresholdMs: number): boolean {
 }
 
 /**
- * Checks whether a Web Vital metric should be reported.
- * Only poor-rated metrics are reported, and each metric name is reported at most once.
- *
- * @param metric - metric object from the web-vitals library
- * @param reported - set of already reported metric names (dedup guard)
- * @param webVitalsOptions
- */
-function isReportableWebVital(
-  metric: WebVitalMetric,
-  reported: Set<string>,
-  webVitalsOptions?: WebVitalOptions
-): boolean {
-  return metric.value > getWebVitalRatingThresholds(metric.name, webVitalsOptions).reportPoorAbove
-    && !reported.has(metric.name);
-}
-
-/**
  * Returns poor-rating thresholds for a given Web Vital metric.
  * Uses defaults, but allows overriding only the `reportPoorAbove` value.
  *
@@ -136,6 +119,23 @@ function getWebVitalRatingThresholds(metricName: WebVitalName, webVitalsOptions?
     official: defaults.official,
     reportPoorAbove: override,
   };
+}
+
+/**
+ * Checks whether a Web Vital metric should be reported.
+ * Only poor-rated metrics are reported, and each metric name is reported at most once.
+ *
+ * @param metric - metric object from the web-vitals library
+ * @param reported - set of already reported metric names (dedup guard)
+ * @param webVitalsOptions - optional threshold overrides from user settings
+ */
+function isReportableWebVital(
+  metric: WebVitalMetric,
+  reported: Set<string>,
+  webVitalsOptions?: WebVitalOptions
+): boolean {
+  return metric.value > getWebVitalRatingThresholds(metric.name, webVitalsOptions).reportPoorAbove
+    && !reported.has(metric.name);
 }
 
 /**
@@ -255,6 +255,23 @@ function serializeWebVitalEvent(metric: WebVitalMetric): PerformanceIssueEvent {
 }
 
 /**
+ * Checks whether the browser supports a given performance entry type.
+ *
+ * @param type - entry type to check (e.g. "longtask", "long-animation-frame")
+ */
+function supportsEntryType(type: string): boolean {
+  try {
+    return (
+      typeof PerformanceObserver !== 'undefined' &&
+      typeof PerformanceObserver.supportedEntryTypes !== 'undefined' &&
+      PerformanceObserver.supportedEntryTypes.includes(type)
+    );
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Performance issues monitor.
  *
  * Observes browser Performance API entries and Web Vitals metrics,
@@ -353,7 +370,7 @@ export class PerformanceIssuesMonitor {
    * Emits one issue per poor-rated metric; each metric name is reported at most once.
    *
    * @param onIssue - callback invoked for each poor metric
-   * @param webVitalsOptions
+   * @param webVitalsOptions - optional threshold overrides for reporting poor metrics
    */
   private observeWebVitals(onIssue: (event: PerformanceIssueEvent) => void, webVitalsOptions?: WebVitalOptions): void {
     const reported = new Set<string>();
@@ -372,22 +389,5 @@ export class PerformanceIssuesMonitor {
     onLCP(report);
     onFCP(report);
     onTTFB(report);
-  }
-}
-
-/**
- * Checks whether the browser supports a given performance entry type.
- *
- * @param type - entry type to check (e.g. "longtask", "long-animation-frame")
- */
-function supportsEntryType(type: string): boolean {
-  try {
-    return (
-      typeof PerformanceObserver !== 'undefined' &&
-      typeof PerformanceObserver.supportedEntryTypes !== 'undefined' &&
-      PerformanceObserver.supportedEntryTypes.includes(type)
-    );
-  } catch {
-    return false;
   }
 }

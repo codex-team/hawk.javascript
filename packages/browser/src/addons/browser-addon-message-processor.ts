@@ -11,7 +11,7 @@ export class BrowserAddonMessageProcessor implements MessageProcessor<'errors/ja
    * merges it into `payload.addons`, preserving any addons already set.
    *
    * @param payload - event message payload to enrich
-   * @returns modified payload with browser addons merged in
+   * @returns {ProcessingPayload<'errors/javascript'>} modified payload with browser addons merged in
    */
   public apply(
     payload: ProcessingPayload<'errors/javascript'>
@@ -38,7 +38,7 @@ export class BrowserAddonMessageProcessor implements MessageProcessor<'errors/ja
   /**
    * Parses `window.location.search` into plain key-value object.
    *
-   * @returns parsed GET parameters, or `undefined` if URL has no query string
+   * @returns {Json | undefined} parsed GET parameters, or `undefined` if URL has no query string
    */
   private parseGetParams(): Json | undefined {
     const searchString = window.location.search.substring(1);

@@ -5,6 +5,8 @@ import type { ErrorsCatcherType } from '@hawk.so/types/src/catchers/catcher-mess
 
 /**
  * Attaches breadcrumbs to payload.
+ *
+ * @template {ErrorsCatcherType} T - catcher type of the payload
  */
 export class BrowserBreadcrumbsMessageProcessor<T extends ErrorsCatcherType> implements MessageProcessor<T> {
   /**
@@ -22,7 +24,7 @@ export class BrowserBreadcrumbsMessageProcessor<T extends ErrorsCatcherType> imp
    * Sets `payload.breadcrumbs` from snapshot if non-empty; skips otherwise.
    *
    * @param payload - event message payload to enrich
-   * @returns modified payload with breadcrumbs set, or original payload unchanged
+   * @returns {ProcessingPayload<T>} payload enriched with any captured breadcrumbs
    */
   public apply(
     payload: ProcessingPayload<T>
