@@ -4,68 +4,12 @@
 import type { Breadcrumb, BreadcrumbLevel, BreadcrumbType, Json, JsonNode } from '@hawk.so/types';
 import type { BreadcrumbHint, BreadcrumbInput, BreadcrumbStore } from '@hawk.so/core';
 import { buildElementSelector, isValidBreadcrumb, log, Sanitizer } from '@hawk.so/core';
+import { onFetch, type FetchDetails } from '../utils/fetch-observer';
 
 /**
  * Default maximum number of breadcrumbs to store
  */
 const DEFAULT_MAX_BREADCRUMBS = 15;
-
-interface FetchRequest {
-  input: RequestInfo | URL;
-  url: string;
-  baseUrl: string;
-  method: string;
-}
-
-type FetchTiming = FetchRequest & {
-  durationMs: number;
-  response?: Response;
-  error?: unknown;
-};
-
-type FetchHandler = (timing: FetchTiming) => void;
-
-let sendingEvent = false;
-
-/**
- * Marks requests started by a custom transport before its send call returns.
- *
- * @param send - transport's send call
- */
-export function markTransportFetches<T>(send: () => T): T {
-  const previous = sendingEvent;
-
-  sendingEvent = true;
-  try {
-    return send();
-  } finally {
-    sendingEvent = previous;
-  }
-}
-
-/**
- * Reads the HTTP method and URL from the original fetch arguments.
- *
- * @param input - original fetch input
- * @param init - original fetch options
- */
-function readFetchRequest(input: RequestInfo | URL, init?: RequestInit): FetchRequest | undefined {
-  try {
-    const request = typeof input !== 'string' && 'url' in input ? input : undefined;
-    const url = typeof input === 'string' ? input : request?.url ?? (input as URL).href;
-
-    if (typeof url === 'string') {
-      return {
-        input,
-        url,
-        baseUrl: document.baseURI,
-        method: init?.method ?? request?.method ?? 'GET',
-      };
-    }
-  } catch {
-    // Let the original fetch handle inputs whose metadata could not be read.
-  }
-}
 
 /**
  * Hint object passed to beforeBreadcrumb callback.
@@ -172,19 +116,9 @@ export class BrowserBreadcrumbStore implements BreadcrumbStore {
   private isInitialized = false;
 
   /**
-   * Restores the fetch function active before the SDK patched it.
+   * Removes the fetch breadcrumb subscription.
    */
-  private restoreFetch?: () => void;
-
-  /**
-   * Fetch breadcrumb callback for the current initialization.
-   */
-  private fetchBreadcrumb?: FetchHandler;
-
-  /**
-   * Slow fetch detectors registered by catcher instances.
-   */
-  private slowFetchHandlers: FetchHandler[] = [];
+  private unsubscribeFetch?: () => void;
 
   /**
    * Original XMLHttpRequest.open (for restoration)
@@ -262,8 +196,7 @@ export class BrowserBreadcrumbStore implements BreadcrumbStore {
      * Setup auto-capture handlers
      */
     if (this.options.trackFetch) {
-      this.fetchBreadcrumb = (timing) => this.recordFetchBreadcrumb(timing);
-      this.monkeypatchFetch();
+      this.unsubscribeFetch = onFetch((details) => this.recordFetchBreadcrumb(details));
       this.wrapXHR();
     }
 
@@ -369,29 +302,11 @@ export class BrowserBreadcrumbStore implements BreadcrumbStore {
   }
 
   /**
-   * Registers a slow fetch detector, including when breadcrumbs are disabled.
-   *
-   * @param report - handles fetch timings for the detector
-   */
-  public trackSlowFetch(report: FetchHandler): void {
-    this.slowFetchHandlers = [...this.slowFetchHandlers, report];
-    this.monkeypatchFetch();
-  }
-
-  /**
    * Destroy the manager and restore original functions
    */
   public destroy(): void {
-    /**
-     * Stop collecting fetch breadcrumbs
-     */
-    this.fetchBreadcrumb = undefined;
-
-    if (this.slowFetchHandlers.length === 0) {
-      this.restoreFetch?.();
-      this.restoreFetch = undefined;
-      BrowserBreadcrumbStore.instance = null;
-    }
+    this.unsubscribeFetch?.();
+    this.unsubscribeFetch = undefined;
 
     /**
      * Restore XHR
@@ -437,83 +352,19 @@ export class BrowserBreadcrumbStore implements BreadcrumbStore {
 
     this.clear();
     this.isInitialized = false;
-  }
-
-
-  /**
-   * Monkeypatch fetch once to measure requests for breadcrumbs and slow fetch events.
-   */
-  private monkeypatchFetch(): void {
-    if (this.restoreFetch || typeof window === 'undefined' || typeof window.fetch !== 'function') {
-      return;
+    if (BrowserBreadcrumbStore.instance === this) {
+      BrowserBreadcrumbStore.instance = null;
     }
-
-    const originalFetch = window.fetch;
-
-    // eslint-disable-next-line @typescript-eslint/no-this-alias
-    const manager = this;
-
-    window.fetch = function (...args) {
-      const breadcrumb = manager.fetchBreadcrumb;
-      const slowFetch = sendingEvent ? [] : manager.slowFetchHandlers;
-
-      if (!breadcrumb && slowFetch.length === 0) {
-        return originalFetch.apply(window, args);
-      }
-
-      const startTime = performance.now();
-      const pending = originalFetch.apply(window, args);
-      const request = readFetchRequest(...args);
-
-      if (!request) {
-        return pending;
-      }
-
-      const report = (response?: Response, error?: unknown): void => {
-        const timing = {
-          ...request,
-          durationMs: performance.now() - startTime,
-          response,
-          error,
-        };
-        const activeBreadcrumb = breadcrumb === manager.fetchBreadcrumb ? breadcrumb : undefined;
-
-        for (const handler of [activeBreadcrumb, ...slowFetch]) {
-          try {
-            handler?.(timing);
-          } catch {
-            // A telemetry failure must not change the result of the request.
-          }
-        }
-      };
-
-      return pending.then((response) => {
-        report(response);
-
-        return response;
-      }, (error: unknown) => {
-        report(undefined, error);
-        throw error;
-      });
-    };
-
-    const patchedFetch = window.fetch;
-
-    this.restoreFetch = () => {
-      if (window.fetch === patchedFetch) {
-        window.fetch = originalFetch;
-      }
-    };
   }
 
   /**
    * Adds a breadcrumb from the result of a fetch call.
    *
-   * @param timing - request metadata, duration and result
+   * @param details - original arguments, request metadata, duration and result
    */
-  private recordFetchBreadcrumb({ input, url, method, response, error, durationMs }: FetchTiming): void {
-    const { status, ok } = response ?? { status: 0,
-      ok: false };
+  private recordFetchBreadcrumb({ args: [ input ], url: requestUrl, method, response, error, durationMs }: FetchDetails): void {
+    const url = requestUrl.split(/[?#]/, 1)[0];
+    const status = response?.status ?? 0;
     const data = {
       url,
       method,
@@ -525,11 +376,24 @@ export class BrowserBreadcrumbStore implements BreadcrumbStore {
       type: 'request',
       category: 'fetch',
       message: `${response ? status : '[FAIL]'} ${method} ${url}`,
-      level: ok ? 'info' : 'error',
+      level: response?.ok ? 'info' : 'error',
       data: response ? data : { ...data,
-        error: error instanceof Error ? error.message : String(error) },
+        error: this.formatFetchError(error, requestUrl, url) },
     }, response ? { input,
       response } : { input });
+  }
+
+  /**
+   * Removes the query and fragment if a fetch error includes the original request URL.
+   *
+   * @param error - original fetch rejection
+   * @param requestUrl - original request URL
+   * @param redactedUrl - URL without its query and fragment
+   */
+  private formatFetchError(error: unknown, requestUrl: string, redactedUrl: string): string {
+    const message = error instanceof Error ? error.message : String(error);
+
+    return requestUrl === redactedUrl ? message : message.split(requestUrl).join(redactedUrl);
   }
 
   /**

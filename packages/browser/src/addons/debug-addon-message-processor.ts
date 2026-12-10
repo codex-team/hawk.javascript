@@ -10,7 +10,7 @@ export class DebugAddonMessageProcessor implements MessageProcessor<'errors/java
    *
    * @param payload - event message payload to enrich
    * @param error - original error
-   * @returns {ProcessingPayload<'errors/javascript'>} payload with raw event data attached for Error instances
+   * @returns modified payload with RAW_EVENT_DATA set, or original payload unchanged
    */
   public apply(
     payload: ProcessingPayload<'errors/javascript'>,

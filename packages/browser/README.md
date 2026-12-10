@@ -321,9 +321,11 @@ const hawk = new HawkCatcher({
 });
 ```
 
-The SDK measures from the `fetch()` call until the response headers arrive or the promise rejects. The `Slow Fetch` addon includes the method, duration, request URL with the query and fragment removed, and HTTP status when available. Events pass through `beforeSend`.
+The SDK measures from the `fetch()` call until the response headers arrive or the promise rejects. Events use the title `Slow Fetch` for grouping. The addon includes the method, duration, request URL, and HTTP status when available. Automatic fetch breadcrumbs and the addon both remove query strings and fragments from request URLs. Events pass through `beforeSend`.
 
-Requests started synchronously by a custom transport's `send()` are excluded. If your transport starts its request after an `await`, use `ignoreUrl` to exclude its endpoint, for example `slowFetch: { ignoreUrl: (url) => url.pathname === '/hawk-events' }`.
+Slow Fetch skips any request started while a custom transport's `send()` is pending, including requests it starts after an `await`. To also exclude specific application URLs, pass `ignoreUrl`, for example `slowFetch: { ignoreUrl: (url) => url.pathname === '/health' }`.
+
+Call `hawk.dispose()` before replacing a catcher to remove its automatic issue and breadcrumb subscriptions. The SDK restores the original `fetch` when the last subscriber is removed.
 
 ### Disabling
 

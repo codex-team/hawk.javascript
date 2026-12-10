@@ -6,10 +6,11 @@ import { VueIntegration } from './integrations/vue';
 import type { VueIntegrationAddons } from '@hawk.so/types';
 import type { JavaScriptCatcherIntegrations } from '@/types';
 import { ConsoleCatcher } from './addons/consoleCatcher';
-import { BrowserBreadcrumbStore, markTransportFetches } from './addons/breadcrumbs';
+import { BrowserBreadcrumbStore } from './addons/breadcrumbs';
 import { BaseCatcher, HawkUserManager, isLoggerSet, log, setLogger, decodeIntegrationId } from '@hawk.so/core';
 import { HawkLocalStorage } from './utils/hawk-local-storage';
 import { createBrowserLogger } from './utils/logger';
+import { trackTransportSend } from './utils/fetch-observer';
 import { BrowserRandomGenerator } from './utils/random';
 import { BrowserAddonMessageProcessor } from './addons/browser-addon-message-processor';
 import { ConsoleOutputAddonMessageProcessor } from './addons/console-output-addon-message-processor';
@@ -77,6 +78,12 @@ export default class Catcher extends BaseCatcher<typeof Catcher.type> {
    */
   private issuesMonitor: PerformanceIssuesMonitor | null = null;
 
+  /** Breadcrumb store initialized by this catcher. */
+  private browserBreadcrumbStore: BrowserBreadcrumbStore | null;
+
+  /** Listener shared by global errors and unhandled rejections. */
+  private readonly onGlobalError = this.handleEvent.bind(this);
+
   /**
    * Catcher constructor
    *
@@ -105,7 +112,7 @@ export default class Catcher extends BaseCatcher<typeof Catcher.type> {
     if (!token) {
       transport = { send: (): Promise<void> => Promise.resolve() };
     } else if (customTransport) {
-      transport = { send: (message) => markTransportFetches(() => customTransport.send(message)) };
+      transport = { send: (message) => trackTransportSend(() => customTransport.send(message)) };
     } else {
       transport = new Socket({
         collectorEndpoint: settings.collectorEndpoint || `wss://${decodeIntegrationId(token)}.k1.hawk.so:443/ws`,
@@ -135,6 +142,7 @@ export default class Catcher extends BaseCatcher<typeof Catcher.type> {
       breadcrumbStore ?? undefined
     );
 
+    this.browserBreadcrumbStore = breadcrumbStore;
     this.debug = settings.debug || false;
     if (settings.user) {
       this.setUser(settings.user);
@@ -180,6 +188,16 @@ export default class Catcher extends BaseCatcher<typeof Catcher.type> {
     if (settings.vue) {
       this.connectVue(settings.vue);
     }
+  }
+
+  /** Stops automatic issue tracking and removes this catcher's breadcrumb hooks. */
+  public dispose(): void {
+    globalThis.window?.removeEventListener('error', this.onGlobalError);
+    globalThis.window?.removeEventListener('unhandledrejection', this.onGlobalError);
+    this.issuesMonitor?.dispose();
+    this.issuesMonitor = null;
+    this.browserBreadcrumbStore?.destroy();
+    this.browserBreadcrumbStore = null;
   }
 
   /**
@@ -233,7 +251,7 @@ export default class Catcher extends BaseCatcher<typeof Catcher.type> {
    * - global errors handling
    * - performance issue detectors
    *
-   * @param settings - catcher settings for global error handling and performance issue detection
+   * @param settings
    */
   private configureIssues(settings: HawkInitialSettings): void {
     if (settings.issues === false) {
@@ -263,8 +281,8 @@ export default class Catcher extends BaseCatcher<typeof Catcher.type> {
    * Init global errors handler
    */
   private initGlobalHandlers(): void {
-    window.addEventListener('error', (event: ErrorEvent) => this.handleEvent(event));
-    window.addEventListener('unhandledrejection', (event: PromiseRejectionEvent) => this.handleEvent(event));
+    window.addEventListener('error', this.onGlobalError);
+    window.addEventListener('unhandledrejection', this.onGlobalError);
   }
 
   /**

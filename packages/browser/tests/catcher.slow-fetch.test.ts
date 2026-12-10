@@ -55,7 +55,7 @@ describe('Slow fetch tracking', () => {
 
     expect(sendSpy).toHaveBeenCalledTimes(1);
     expect(helpers.getLastPayload(sendSpy)).toMatchObject({
-      title: 'Slow Fetch — GET /slow',
+      title: 'Slow Fetch',
       addons: {
         'Slow Fetch': { url: `${location.origin}/slow`, method: 'GET', durationMs: 3000, statusCode: 503 },
       },
@@ -69,7 +69,7 @@ describe('Slow fetch tracking', () => {
     const beforeSend = vi.fn((event) => event);
 
     expect(wrappedFetch).not.toBe(fetchSpy);
-    helpers.createCatcher(transport, { issues: { slowFetch: { thresholdMs: 500 } }, beforeSend });
+    const monitor = helpers.createCatcher(transport, { issues: { slowFetch: { thresholdMs: 500 } }, beforeSend });
     expect(window.fetch).toBe(wrappedFetch);
 
     const request = new Request(`${location.origin}/api`, { method: 'POST' });
@@ -97,9 +97,7 @@ describe('Slow fetch tracking', () => {
       data: expect.objectContaining({ method: 'PUT', statusCode: 0, durationMs: 501 }),
     })]);
 
-    const { BrowserBreadcrumbStore } = await import('../src/addons/breadcrumbs');
-
-    BrowserBreadcrumbStore.getInstance().destroy();
+    hawk.dispose();
     expect(window.fetch).toBe(wrappedFetch);
 
     resolveFetchAfter(500);
@@ -108,19 +106,61 @@ describe('Slow fetch tracking', () => {
 
     expect(sendSpy).toHaveBeenCalledTimes(2);
     expect(hawk.breadcrumbs.get()).toEqual([]);
+
+    monitor.dispose();
+    expect(window.fetch).toBe(fetchSpy);
   });
 
-  it('skips requests started by a custom transport and URLs explicitly excluded', async () => {
+  it('groups different resource URLs together and redacts the full outgoing payload', async () => {
+    const { transport, sendSpy } = helpers.createTransport();
+    const hawk = helpers.createCatcher(transport, {
+      breadcrumbs: { trackClicks: false, trackNavigation: false },
+      issues: { slowFetch: true },
+    });
+
+    const firstUrl = '/items/42?token=first-secret#first-fragment';
+
+    resolveFetchAfter(3000);
+    await fetch(firstUrl);
+    await helpers.wait();
+
+    const secondUrl = '/items/43?token=second-secret#second-fragment';
+    const error = new TypeError(`Fetch failed for ${secondUrl}`);
+
+    fetchSpy.mockImplementationOnce(async () => {
+      clock += 3000;
+      throw error;
+    });
+    await expect(fetch(secondUrl)).rejects.toBe(error);
+    await helpers.wait();
+
+    expect(sendSpy).toHaveBeenCalledTimes(2);
+    const payloads = sendSpy.mock.calls.map(([message]) => message.payload);
+
+    for (const [index, path] of ['/items/42', '/items/43'].entries()) {
+      expect(payloads[index]).toMatchObject({
+        title: 'Slow Fetch',
+        addons: { 'Slow Fetch': { url: `${location.origin}${path}` } },
+        breadcrumbs: expect.arrayContaining([expect.objectContaining({
+          category: 'fetch',
+          message: expect.stringContaining(path),
+          data: expect.objectContaining({ url: path }),
+        })]),
+      });
+    }
+    expect(JSON.stringify(payloads)).not.toMatch(/first-secret|second-secret|first-fragment|second-fragment/);
+    hawk.dispose();
+  });
+
+  it('ignores fetches started by a custom transport after an await without an ignore rule', async () => {
     const { transport, sendSpy } = helpers.createTransport();
 
     sendSpy.mockImplementationOnce(async () => {
-      await fetch('/hawk-events');
+      await Promise.resolve();
       await fetch(new URL('/deferred-events', location.href));
     });
 
-    const hawk = helpers.createCatcher(transport, {
-      issues: { slowFetch: { ignoreUrl: (url: URL) => url.pathname === '/deferred-events' } },
-    });
+    const hawk = helpers.createCatcher(transport, { issues: { slowFetch: true } });
 
     fetchSpy.mockImplementation(async () => {
       clock += 3001;
@@ -128,10 +168,63 @@ describe('Slow fetch tracking', () => {
       return new Response();
     });
 
-    hawk.send('manual event');
+    await fetch('/trigger');
     await helpers.wait();
 
     expect(fetchSpy).toHaveBeenCalledTimes(2);
     expect(sendSpy).toHaveBeenCalledTimes(1);
+
+    await fetch('/after-send');
+    await helpers.wait();
+
+    expect(sendSpy).toHaveBeenCalledTimes(2);
+    hawk.dispose();
+  });
+
+  it('continues to honor the URL filter for application requests', async () => {
+    const { transport, sendSpy } = helpers.createTransport();
+    const ignoreUrl = vi.fn((url: URL) => url.searchParams.has('skip'));
+    const hawk = helpers.createCatcher(transport, { issues: { slowFetch: { ignoreUrl } } });
+
+    resolveFetchAfter(3000);
+    await fetch('/ignored?skip=1');
+    await helpers.wait();
+
+    expect(ignoreUrl).toHaveBeenCalledExactlyOnceWith(new URL('/ignored?skip=1', document.baseURI));
+    expect(sendSpy).not.toHaveBeenCalled();
+    hawk.dispose();
+  });
+
+  it('unsubscribes an old catcher while a fetch is in progress and can recreate it', async () => {
+    const old = helpers.createTransport();
+    const current = helpers.createTransport();
+    const settings = { issues: { slowFetch: true }, breadcrumbs: { trackClicks: false, trackNavigation: false } };
+    const previous = helpers.createCatcher(old.transport, settings);
+    let finishFetch!: (response: Response) => void;
+
+    fetchSpy.mockImplementationOnce(() => new Promise((resolve) => {
+      finishFetch = resolve;
+    }));
+    const pending = fetch('/in-progress');
+
+    previous.dispose();
+    expect(window.fetch).toBe(fetchSpy);
+    const next = helpers.createCatcher(current.transport, settings);
+
+    clock += 3000;
+    finishFetch(new Response());
+    await pending;
+    await helpers.wait();
+    expect(current.sendSpy).not.toHaveBeenCalled();
+
+    resolveFetchAfter(3000);
+    await fetch('/after-recreate');
+    await helpers.wait();
+
+    expect(old.sendSpy).not.toHaveBeenCalled();
+    expect(current.sendSpy).toHaveBeenCalledTimes(1);
+    expect(next.breadcrumbs.get()).toHaveLength(1);
+    next.dispose();
+    expect(window.fetch).toBe(fetchSpy);
   });
 });

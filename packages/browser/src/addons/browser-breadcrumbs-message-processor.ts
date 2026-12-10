@@ -5,31 +5,30 @@ import type { ErrorsCatcherType } from '@hawk.so/types/src/catchers/catcher-mess
 
 /**
  * Attaches breadcrumbs to payload.
- *
- * @template {ErrorsCatcherType} T - catcher type of the payload
  */
 export class BrowserBreadcrumbsMessageProcessor<T extends ErrorsCatcherType> implements MessageProcessor<T> {
+  /** Store initialized for this processor. */
+  private readonly breadcrumbStore = BrowserBreadcrumbStore.getInstance();
+
   /**
    * Initialize message processor including {@link BrowserBreadcrumbStore} initialization.
    *
    * @param options {@link BrowserBreadcrumbStore} settings required for initialization.
    */
   constructor(options: BreadcrumbsOptions = {}) {
-    const breadcrumbStore = BrowserBreadcrumbStore.getInstance();
-
-    breadcrumbStore.init(options);
+    this.breadcrumbStore.init(options);
   }
 
   /**
    * Sets `payload.breadcrumbs` from snapshot if non-empty; skips otherwise.
    *
    * @param payload - event message payload to enrich
-   * @returns {ProcessingPayload<T>} payload enriched with any captured breadcrumbs
+   * @returns modified payload with breadcrumbs set, or original payload unchanged
    */
   public apply(
     payload: ProcessingPayload<T>
   ): ProcessingPayload<T> | null {
-    const breadcrumbs = BrowserBreadcrumbStore.getInstance().get();
+    const breadcrumbs = this.breadcrumbStore.get();
 
     if (breadcrumbs.length > 0) {
       payload.breadcrumbs = breadcrumbs;

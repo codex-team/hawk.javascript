@@ -1,7 +1,7 @@
 import type { Json, JsonNode } from '@hawk.so/types';
 import { Sanitizer } from '@hawk.so/core';
 import { onCLS, onINP, onLCP, onFCP, onTTFB } from 'web-vitals';
-import { BrowserBreadcrumbStore } from './breadcrumbs';
+import { onFetch } from '../utils/fetch-observer';
 import {
   isPerformanceIssueDetectorEnabled,
   PERFORMANCE_ISSUE_ADDON_KEYS,
@@ -106,6 +106,23 @@ function isReportableLoAF(loaf: LoAFEntry, thresholdMs: number): boolean {
 }
 
 /**
+ * Checks whether a Web Vital metric should be reported.
+ * Only poor-rated metrics are reported, and each metric name is reported at most once.
+ *
+ * @param metric - metric object from the web-vitals library
+ * @param reported - set of already reported metric names (dedup guard)
+ * @param webVitalsOptions
+ */
+function isReportableWebVital(
+  metric: WebVitalMetric,
+  reported: Set<string>,
+  webVitalsOptions?: WebVitalOptions
+): boolean {
+  return metric.value > getWebVitalRatingThresholds(metric.name, webVitalsOptions).reportPoorAbove
+    && !reported.has(metric.name);
+}
+
+/**
  * Returns poor-rating thresholds for a given Web Vital metric.
  * Uses defaults, but allows overriding only the `reportPoorAbove` value.
  *
@@ -124,23 +141,6 @@ function getWebVitalRatingThresholds(metricName: WebVitalName, webVitalsOptions?
     official: defaults.official,
     reportPoorAbove: override,
   };
-}
-
-/**
- * Checks whether a Web Vital metric should be reported.
- * Only poor-rated metrics are reported, and each metric name is reported at most once.
- *
- * @param metric - metric object from the web-vitals library
- * @param reported - set of already reported metric names (dedup guard)
- * @param webVitalsOptions - optional threshold overrides from user settings
- */
-function isReportableWebVital(
-  metric: WebVitalMetric,
-  reported: Set<string>,
-  webVitalsOptions?: WebVitalOptions
-): boolean {
-  return metric.value > getWebVitalRatingThresholds(metric.name, webVitalsOptions).reportPoorAbove
-    && !reported.has(metric.name);
 }
 
 /**
@@ -260,23 +260,6 @@ function serializeWebVitalEvent(metric: WebVitalMetric): PerformanceIssueEvent {
 }
 
 /**
- * Checks whether the browser supports a given performance entry type.
- *
- * @param type - entry type to check (e.g. "longtask", "long-animation-frame")
- */
-function supportsEntryType(type: string): boolean {
-  try {
-    return (
-      typeof PerformanceObserver !== 'undefined' &&
-      typeof PerformanceObserver.supportedEntryTypes !== 'undefined' &&
-      PerformanceObserver.supportedEntryTypes.includes(type)
-    );
-  } catch {
-    return false;
-  }
-}
-
-/**
  * Performance issues monitor.
  *
  * Observes browser Performance API entries, Web Vitals metrics and fetch calls,
@@ -290,6 +273,9 @@ function supportsEntryType(type: string): boolean {
  * - **Slow Fetch** — fetch calls that settle at or above the configured threshold
  */
 export class PerformanceIssuesMonitor {
+  /** Cleanup callbacks for active detectors. */
+  private readonly stopDetectors: (() => void)[] = [];
+
   /**
    * Initializes enabled detectors based on the provided options.
    *
@@ -297,6 +283,19 @@ export class PerformanceIssuesMonitor {
    * @param onIssue - callback invoked for each detected performance issue
    */
   public init(options: PerformanceIssuesOptions, onIssue: (event: PerformanceIssueEvent) => void): void {
+    this.dispose();
+    let active = true;
+
+    this.stopDetectors.push(() => {
+      active = false;
+    });
+
+    const reportIssue = (event: PerformanceIssueEvent): void => {
+      if (active) {
+        onIssue(event);
+      }
+    };
+
     const detectors = [
       {
         option: options.longTasks,
@@ -329,21 +328,34 @@ export class PerformanceIssuesMonitor {
       const thresholdMs = Math.max(MIN_REPORTABLE_ISSUE_THRESHOLD_MS,
         typeof custom === 'number' && !Number.isNaN(custom) ? Math.round(custom) : defaultMs);
 
-      this.observe(type, (entry) => {
+      const observer = this.observe(type, (entry) => {
         const event = process(entry, thresholdMs);
 
         if (event) {
-          onIssue(event);
+          reportIssue(event);
         }
       });
+
+      if (observer) {
+        this.stopDetectors.push(() => observer.disconnect());
+      }
     });
 
     if (isPerformanceIssueDetectorEnabled(options.webVitals)) {
-      this.observeWebVitals(onIssue, typeof options.webVitals === 'object' ? options.webVitals : undefined);
+      this.observeWebVitals(reportIssue, typeof options.webVitals === 'object' ? options.webVitals : undefined);
     }
 
     if (isPerformanceIssueDetectorEnabled(options.slowFetch)) {
-      this.observeSlowFetch(onIssue, typeof options.slowFetch === 'object' ? options.slowFetch : undefined);
+      const optionsForFetch = typeof options.slowFetch === 'object' ? options.slowFetch : undefined;
+
+      this.stopDetectors.push(this.observeSlowFetch(reportIssue, optionsForFetch));
+    }
+  }
+
+  /** Stops reporting and removes active detector subscriptions. */
+  public dispose(): void {
+    for (const stop of this.stopDetectors.splice(0)) {
+      stop();
     }
   }
 
@@ -380,7 +392,7 @@ export class PerformanceIssuesMonitor {
    * Emits one issue per poor-rated metric; each metric name is reported at most once.
    *
    * @param onIssue - callback invoked for each poor metric
-   * @param webVitalsOptions - optional threshold overrides for reporting poor metrics
+   * @param webVitalsOptions
    */
   private observeWebVitals(onIssue: (event: PerformanceIssueEvent) => void, webVitalsOptions?: WebVitalOptions): void {
     const reported = new Set<string>();
@@ -407,33 +419,50 @@ export class PerformanceIssuesMonitor {
    * @param onIssue - callback invoked for each slow fetch
    * @param options - threshold and optional URL filter
    */
-  private observeSlowFetch(onIssue: (event: PerformanceIssueEvent) => void, options?: SlowFetchOptions): void {
+  private observeSlowFetch(onIssue: (event: PerformanceIssueEvent) => void, options?: SlowFetchOptions): () => void {
     const custom = options?.thresholdMs;
     const thresholdMs = Math.max(MIN_REPORTABLE_ISSUE_THRESHOLD_MS,
       typeof custom === 'number' && Number.isFinite(custom) ? Math.round(custom) : DEFAULT_SLOW_FETCH_THRESHOLD_MS);
 
-    BrowserBreadcrumbStore.getInstance().trackSlowFetch((timing) => {
-      if (timing.durationMs < thresholdMs) {
+    return onFetch((details) => {
+      if (details.duringTransportSend || details.durationMs < thresholdMs) {
         return;
       }
 
-      const url = new URL(timing.url, timing.baseUrl);
+      const url = new URL(details.url, details.baseUrl);
 
       if ((url.protocol !== 'https:' && url.protocol !== 'http:') || options?.ignoreUrl?.(url)) {
         return;
       }
 
       onIssue({
-        title: `Slow Fetch — ${timing.method} ${url.pathname}`,
+        title: 'Slow Fetch',
         addons: {
           [PERFORMANCE_ISSUE_ADDON_KEYS.slowFetch]: sanitizeIssuePayload([
             ['url', `${url.origin}${url.pathname}`],
-            ['method', timing.method],
-            ['durationMs', Math.round(timing.durationMs)],
-            ['statusCode', timing.response?.status],
+            ['method', details.method],
+            ['durationMs', Math.round(details.durationMs)],
+            ['statusCode', details.response?.status],
           ]),
         },
       });
     });
+  }
+}
+
+/**
+ * Checks whether the browser supports a given performance entry type.
+ *
+ * @param type - entry type to check (e.g. "longtask", "long-animation-frame")
+ */
+function supportsEntryType(type: string): boolean {
+  try {
+    return (
+      typeof PerformanceObserver !== 'undefined' &&
+      typeof PerformanceObserver.supportedEntryTypes !== 'undefined' &&
+      PerformanceObserver.supportedEntryTypes.includes(type)
+    );
+  } catch {
+    return false;
   }
 }
