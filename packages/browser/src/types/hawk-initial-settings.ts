@@ -106,7 +106,7 @@ export interface HawkInitialSettings {
 
   /**
    * Issues configuration:
-   * `errors`, `webVitals`, `longTasks`, `longAnimationFrames`.
+   * `errors`, `webVitals`, `longTasks`, `longAnimationFrames`, `slowFetch`.
    *
    * Pass `false` to disable all automatic issue tracking.
    * Manual sending via `.send()` still works.

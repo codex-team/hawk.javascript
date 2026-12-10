@@ -4,6 +4,7 @@
 import type { Breadcrumb, BreadcrumbLevel, BreadcrumbType, Json, JsonNode } from '@hawk.so/types';
 import type { BreadcrumbHint, BreadcrumbInput, BreadcrumbStore } from '@hawk.so/core';
 import { buildElementSelector, isValidBreadcrumb, log, Sanitizer } from '@hawk.so/core';
+import { onFetch, type FetchDetails } from '../utils/fetch-observer';
 
 /**
  * Default maximum number of breadcrumbs to store
@@ -115,9 +116,9 @@ export class BrowserBreadcrumbStore implements BreadcrumbStore {
   private isInitialized = false;
 
   /**
-   * Original fetch function (for restoration)
+   * Removes the fetch breadcrumb subscription.
    */
-  private originalFetch: typeof fetch | null = null;
+  private unsubscribeFetch?: () => void;
 
   /**
    * Original XMLHttpRequest.open (for restoration)
@@ -195,7 +196,7 @@ export class BrowserBreadcrumbStore implements BreadcrumbStore {
      * Setup auto-capture handlers
      */
     if (this.options.trackFetch) {
-      this.monkeypatchFetch();
+      this.unsubscribeFetch = onFetch((details) => this.recordFetchBreadcrumb(details));
       this.wrapXHR();
     }
 
@@ -304,13 +305,8 @@ export class BrowserBreadcrumbStore implements BreadcrumbStore {
    * Destroy the manager and restore original functions
    */
   public destroy(): void {
-    /**
-     * Restore fetch
-     */
-    if (this.originalFetch) {
-      window.fetch = this.originalFetch;
-      this.originalFetch = null;
-    }
+    this.unsubscribeFetch?.();
+    this.unsubscribeFetch = undefined;
 
     /**
      * Restore XHR
@@ -356,84 +352,48 @@ export class BrowserBreadcrumbStore implements BreadcrumbStore {
 
     this.clear();
     this.isInitialized = false;
-    BrowserBreadcrumbStore.instance = null;
+    if (BrowserBreadcrumbStore.instance === this) {
+      BrowserBreadcrumbStore.instance = null;
+    }
   }
 
+  /**
+   * Adds a breadcrumb from the result of a fetch call.
+   *
+   * @param details - original arguments, request metadata, duration and result
+   */
+  private recordFetchBreadcrumb({ args: [ input ], url: requestUrl, method, response, error, durationMs }: FetchDetails): void {
+    const url = requestUrl.split(/[?#]/, 1)[0];
+    const status = response?.status ?? 0;
+    const data = {
+      url,
+      method,
+      statusCode: status,
+      durationMs: Math.round(durationMs),
+    };
+
+    this.add({
+      type: 'request',
+      category: 'fetch',
+      message: `${response ? status : '[FAIL]'} ${method} ${url}`,
+      level: response?.ok ? 'info' : 'error',
+      data: response ? data : { ...data,
+        error: this.formatFetchError(error, requestUrl, url) },
+    }, response ? { input,
+      response } : { input });
+  }
 
   /**
-   * Monkeypatch fetch API to capture HTTP breadcrumbs
+   * Removes the query and fragment if a fetch error includes the original request URL.
+   *
+   * @param error - original fetch rejection
+   * @param requestUrl - original request URL
+   * @param redactedUrl - URL without its query and fragment
    */
-  private monkeypatchFetch(): void {
-    if (typeof fetch === 'undefined') {
-      return;
-    }
+  private formatFetchError(error: unknown, requestUrl: string, redactedUrl: string): string {
+    const message = error instanceof Error ? error.message : String(error);
 
-    const originalFetch = window.fetch.bind(window);
-
-    this.originalFetch = originalFetch;
-
-    // eslint-disable-next-line @typescript-eslint/no-this-alias
-    const manager = this;
-
-    window.fetch = async function (input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-      const startTime = Date.now();
-      const method = init?.method || 'GET';
-      let url: string;
-
-      if (typeof input === 'string') {
-        url = input;
-      } else if (input instanceof URL) {
-        url = input.href;
-      } else {
-        url = input.url;
-      }
-
-      let response: Response;
-
-      try {
-        response = await originalFetch(input, init);
-
-        const duration = Date.now() - startTime;
-
-        manager.add({
-          type: 'request',
-          category: 'fetch',
-          message: `${response.status} ${method} ${url}`,
-          level: response.ok ? 'info' : 'error',
-          data: {
-            url,
-            method,
-            statusCode: response.status,
-            durationMs: duration,
-          },
-        }, {
-          input,
-          response,
-        });
-
-        return response;
-      } catch (error) {
-        const duration = Date.now() - startTime;
-
-        manager.add({
-          type: 'request',
-          category: 'fetch',
-          message: `[FAIL] ${method} ${url}`,
-          level: 'error',
-          data: {
-            url,
-            method,
-            statusCode: 0,
-            durationMs: duration,
-            error: error instanceof Error ? error.message : String(error),
-          },
-        }, {
-          input,
-        });
-
-        throw error;
-      }
-    };
+    return requestUrl === redactedUrl ? message : message.split(requestUrl).join(redactedUrl);
   }
 
   /**
