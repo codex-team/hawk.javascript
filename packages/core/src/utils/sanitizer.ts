@@ -605,7 +605,7 @@ export class Sanitizer {
           const sanitized = Sanitizer.sanitize(parsed);
 
           return Sanitizer.trimString(
-            typeof sanitized === 'string' ? sanitized : JSON.stringify(sanitized)
+            typeof sanitized === 'string' ? sanitized : JSON.stringify(sanitized) || ''
           );
         }
       } catch {
