@@ -21,22 +21,44 @@ const KEY_CHARACTER = /[a-z0-9_-]/i;
 const WORD_CHARACTER = /[a-z0-9]/i;
 const STRUCTURE_DELIMITER = /[,}\]&\r\n]/;
 
-/** Checks whether a character can appear in an unquoted key. */
+/**
+ * Checks whether a character can appear in an unquoted key.
+ *
+ * @param char - character to check
+ * @returns Whether the character can appear in an unquoted key.
+ */
 function isKeyCharacter(char: string | undefined): boolean {
   return char !== undefined && (KEY_CHARACTER.test(char) || char === '[' || char === ']');
 }
 
-/** Checks whether a character is part of an identifier. */
+/**
+ * Checks whether a character is part of an identifier.
+ *
+ * @param char - character to check
+ * @returns Whether the character is part of an identifier.
+ */
 function isWordCharacter(char: string | undefined): boolean {
   return char !== undefined && WORD_CHARACTER.test(char);
 }
 
-/** Identifies apostrophes inside words rather than string delimiters. */
+/**
+ * Identifies apostrophes inside words rather than string delimiters.
+ *
+ * @param source - full source string
+ * @param index - character index
+ * @returns Whether the apostrophe is inside a word.
+ */
 function isApostrophe(source: string, index: number): boolean {
   return source[index] === "'" && isWordCharacter(source[index - 1]) && isWordCharacter(source[index + 1]);
 }
 
-/** Counts consecutive backslashes immediately before an index. */
+/**
+ * Counts consecutive backslashes immediately before an index.
+ *
+ * @param source - full source string
+ * @param position - index before which to count
+ * @returns Number of consecutive backslashes.
+ */
 function precedingBackslashes(source: string, position: number): number {
   let count = 0;
 
@@ -48,6 +70,11 @@ function precedingBackslashes(source: string, position: number): number {
 }
 /**
  * Finds a closing quote using escape parity, or a separately selected escaped JSON mode.
+ *
+ * @param source - full source string
+ * @param start - opening quote index
+ * @param escapedJson - whether the source is escaped JSON
+ * @returns Index of the closing quote, or source length if unmatched.
  */
 function quotedEnd(source: string, start: number, escapedJson = false): number {
   const quote = source[start];
@@ -62,7 +89,13 @@ function quotedEnd(source: string, start: number, escapedJson = false): number {
 
   return source.length;
 }
-/** Advances over whitespace before an assignment value. */
+/**
+ * Advances over whitespace before an assignment value.
+ *
+ * @param source - full source string
+ * @param start - first index to inspect
+ * @returns Index of the first non-whitespace character.
+ */
 function skipWhitespace(source: string, start: number): number {
   let index = start;
 
@@ -75,6 +108,11 @@ function skipWhitespace(source: string, start: number): number {
 
 /**
  * Finds a later sensitive field boundary when a malformed quoted value runs into it.
+ *
+ * @param source - full source string
+ * @param start - first index to inspect
+ * @param limit - exclusive end index
+ * @returns Index of the boundary, or -1 when none exists.
  */
 function nextSensitiveFieldBoundary(source: string, start: number, limit: number): number {
   for (let index = start; index < limit; index++) {
@@ -103,7 +141,14 @@ function nextSensitiveFieldBoundary(source: string, start: number, limit: number
   return -1;
 }
 
-/** Finds the end of a quoted, structured, or scalar assignment value. */
+/**
+ * Finds the end of a quoted, structured, or scalar assignment value.
+ *
+ * @param source - full source string
+ * @param start - value start index
+ * @param quoteContext - enclosing quote, if present
+ * @returns Index immediately after the value.
+ */
 function valueEnd(source: string, start: number, quoteContext = ''): number {
   let quoteStart = start;
 
@@ -169,7 +214,14 @@ function valueEnd(source: string, start: number, quoteContext = ''): number {
   return index;
 }
 
-/** Consumes a complete unquoted Authorization header value. */
+/**
+ * Consumes a complete unquoted Authorization header value.
+ *
+ * @param source - full source string
+ * @param start - value start index
+ * @param quoteContext - enclosing quote, if present
+ * @returns Index immediately after the header value.
+ */
 function authorizationValueEnd(source: string, start: number, quoteContext: string): number {
   if (source[start] === '"' || source[start] === "'") {
     return quotedEnd(source, start) + 1;
@@ -187,7 +239,17 @@ function authorizationValueEnd(source: string, start: number, quoteContext: stri
   return index;
 }
 
-/** Builds a replacement that keeps the value's quote style when possible. */
+/**
+ * Builds a replacement that keeps the value's quote style when possible.
+ *
+ * @param source - full source string
+ * @param start - value start index
+ * @param keyQuote - quote used for the sensitive key
+ * @param quoteContext - enclosing quote, if present
+ * @param delimiter - assignment delimiter
+ * @param isAuthorization - whether this is an Authorization header
+ * @returns Redacted representation of the value.
+ */
 function filteredValue(source: string, start: number, keyQuote: string, quoteContext: string, delimiter: string, isAuthorization: boolean): string {
   let quoteStart = start;
 
@@ -211,7 +273,12 @@ function filteredValue(source: string, start: number, keyQuote: string, quoteCon
 
   return `${replacementQuote}${FILTERED_VALUE_PLACEHOLDER}${replacementQuote}`;
 }
-/** Redacts sensitive assignments in one linear scan, even after unmatched quotes. */
+/**
+ * Redacts sensitive assignments in one linear scan, even after unmatched quotes.
+ *
+ * @param source - string that may contain sensitive assignments
+ * @returns String with sensitive values replaced.
+ */
 function sanitizeSensitiveString(source: string): string {
   let result = '';
   let outputCursor = 0;
@@ -521,6 +588,9 @@ export class Sanitizer {
 
   /**
    * Redact sensitive values embedded in text before trimming it.
+   *
+   * @param value - string to sanitize
+   * @returns Sanitized string trimmed to the configured length.
    */
   private static sanitizeString(value: string): string {
     return Sanitizer.trimString(sanitizeSensitiveString(value));
