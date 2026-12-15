@@ -16,7 +16,7 @@ export class BrowserBreadcrumbsMessageProcessor<T extends ErrorsCatcherType> imp
    * @param options {@link BrowserBreadcrumbStore} settings required for initialization.
    */
   constructor(options: BreadcrumbsOptions = {}) {
-    this.breadcrumbStore.init(options);
+    this.breadcrumbStore.acquire(options);
   }
 
   /**

@@ -112,7 +112,7 @@ export default class Catcher extends BaseCatcher<typeof Catcher.type> {
     if (!token) {
       transport = { send: (): Promise<void> => Promise.resolve() };
     } else if (customTransport) {
-      transport = { send: (message) => trackTransportSend(() => customTransport.send(message)) };
+      transport = { send: (message) => trackTransportSend(() => customTransport.send(message), settings.collectorEndpoint) };
     } else {
       transport = new Socket({
         collectorEndpoint: settings.collectorEndpoint || `wss://${decodeIntegrationId(token)}.k1.hawk.so:443/ws`,
@@ -196,7 +196,7 @@ export default class Catcher extends BaseCatcher<typeof Catcher.type> {
     globalThis.window?.removeEventListener('unhandledrejection', this.onGlobalError);
     this.issuesMonitor?.dispose();
     this.issuesMonitor = null;
-    this.browserBreadcrumbStore?.destroy();
+    this.browserBreadcrumbStore?.release();
     this.browserBreadcrumbStore = null;
   }
 

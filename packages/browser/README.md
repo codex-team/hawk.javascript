@@ -204,10 +204,12 @@ const hawk = new HawkCatcher({
 | Option | Type | Default | Description |
 |--------|------|---------|-------------|
 | `maxBreadcrumbs` | `number` | `15` | Maximum number of breadcrumbs to store. When the limit is reached, oldest breadcrumbs are removed (FIFO). |
-| `trackFetch` | `boolean` | `true` | Automatically track `fetch()` and `XMLHttpRequest` calls as breadcrumbs. Captures request URL, method, status code, and response time. |
+| `trackFetch` | `boolean` | `true` | Automatically track `fetch()` and `XMLHttpRequest` calls as breadcrumbs. Captures request URL, method, status code, and response time. Fetch and XHR breadcrumbs always omit query strings and fragments, even when Slow Fetch is disabled. For these URLs, failed fetches use a generic error message to avoid leaking encoded URLs. |
 | `trackNavigation` | `boolean` | `true` | Automatically track navigation events (History API: `pushState`, `replaceState`, `popstate`). Captures route changes. |
 | `trackClicks` | `boolean` | `true` | Automatically track UI click events. Captures element selector, coordinates, and other click metadata. |
 | `beforeBreadcrumb` | `function` | `undefined` | Hook called before each breadcrumb is stored. Receives `(breadcrumb, hint)`. Return modified breadcrumb to keep it, `false` to discard. |
+
+Catchers with breadcrumbs enabled share one buffer and the first active catcher’s settings until the last owner calls `dispose()`.
 
 ### Manual Breadcrumbs
 
@@ -323,7 +325,7 @@ const hawk = new HawkCatcher({
 
 The SDK measures from the `fetch()` call until the response headers arrive or the promise rejects. Events use the title `Slow Fetch` for grouping. The addon includes the method, duration, request URL, and HTTP status when available. Automatic fetch breadcrumbs and the addon both remove query strings and fragments from request URLs. Events pass through `beforeSend`.
 
-Slow Fetch skips any request started while a custom transport's `send()` is pending, including requests it starts after an `await`. To also exclude specific application URLs, pass `ignoreUrl`, for example `slowFetch: { ignoreUrl: (url) => url.pathname === '/health' }`.
+For custom HTTP transports, set `collectorEndpoint` to the URL used by the transport. While `send()` is pending, Slow Fetch skips requests to that origin and path, ignoring query strings and fragments. Without a valid HTTP(S) endpoint, the recursion guard skips all fetches started during the send, including unrelated requests across catchers. To also exclude specific application URLs, pass `ignoreUrl`, for example `slowFetch: { ignoreUrl: (url) => url.pathname === '/health' }`.
 
 Call `hawk.dispose()` before replacing a catcher to remove its automatic issue and breadcrumb subscriptions. The SDK restores the original `fetch` when the last subscriber is removed.
 

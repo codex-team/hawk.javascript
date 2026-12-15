@@ -114,6 +114,7 @@ export class BrowserBreadcrumbStore implements BreadcrumbStore {
    * Initialization flag
    */
   private isInitialized = false;
+  private owners = 0;
 
   /**
    * Removes the fetch breadcrumb subscription.
@@ -169,6 +170,25 @@ export class BrowserBreadcrumbStore implements BreadcrumbStore {
     BrowserBreadcrumbStore.instance ??= new BrowserBreadcrumbStore();
 
     return BrowserBreadcrumbStore.instance;
+  }
+
+  /**
+   * Share the first active catcher's settings and hooks.
+   *
+   * @param options - settings used when installing the hooks
+   */
+  public acquire(options: BreadcrumbsOptions): void {
+    if (!this.isInitialized) {
+      this.init(options);
+    }
+    this.owners++;
+  }
+
+  /** Remove hooks once the last catcher has released them. */
+  public release(): void {
+    if (this.owners > 0 && --this.owners === 0) {
+      this.destroy();
+    }
   }
 
   /**
@@ -351,6 +371,7 @@ export class BrowserBreadcrumbStore implements BreadcrumbStore {
     }
 
     this.clear();
+    this.owners = 0;
     this.isInitialized = false;
     if (BrowserBreadcrumbStore.instance === this) {
       BrowserBreadcrumbStore.instance = null;
@@ -378,22 +399,18 @@ export class BrowserBreadcrumbStore implements BreadcrumbStore {
       message: `${response ? status : '[FAIL]'} ${method} ${url}`,
       level: response?.ok ? 'info' : 'error',
       data: response ? data : { ...data,
-        error: this.formatFetchError(error, requestUrl, url) },
+        error: url === requestUrl ? this.formatFetchError(error) : 'Fetch failed' },
     }, response ? { input,
       response } : { input });
   }
 
   /**
-   * Removes the query and fragment if a fetch error includes the original request URL.
+   * Only retain error text for URLs without sensitive query or fragment data.
    *
    * @param error - original fetch rejection
-   * @param requestUrl - original request URL
-   * @param redactedUrl - URL without its query and fragment
    */
-  private formatFetchError(error: unknown, requestUrl: string, redactedUrl: string): string {
-    const message = error instanceof Error ? error.message : String(error);
-
-    return requestUrl === redactedUrl ? message : message.split(requestUrl).join(redactedUrl);
+  private formatFetchError(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
   }
 
   /**
@@ -436,7 +453,7 @@ export class BrowserBreadcrumbStore implements BreadcrumbStore {
         if (this.readyState === XMLHttpRequest.DONE) {
           const duration = Date.now() - (this.hawkStart || Date.now());
           const method = this.hawkMethod || 'GET';
-          const url = this.hawkUrl || '';
+          const url = (this.hawkUrl || '').split(/[?#]/, 1)[0];
           const status = this.status;
 
           manager.add({

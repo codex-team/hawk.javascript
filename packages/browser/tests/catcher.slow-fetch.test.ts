@@ -125,7 +125,7 @@ describe('Slow fetch tracking', () => {
     await helpers.wait();
 
     const secondUrl = '/items/43?token=second-secret#second-fragment';
-    const error = new TypeError(`Fetch failed for ${secondUrl}`);
+    const error = new TypeError(`Fetch failed for ${encodeURIComponent(new URL(secondUrl, location.href).href)}`);
 
     fetchSpy.mockImplementationOnce(async () => {
       clock += 3000;
@@ -179,6 +179,56 @@ describe('Slow fetch tracking', () => {
 
     expect(sendSpy).toHaveBeenCalledTimes(2);
     hawk.dispose();
+  });
+
+  it('tracks application requests while a custom HTTP transport is sending', async () => {
+    const { transport, sendSpy } = helpers.createTransport();
+    const hawk = helpers.createCatcher(transport, {
+      collectorEndpoint: '/events',
+      issues: { slowFetch: true },
+    });
+
+    let finishSend!: () => void;
+    const pending = new Promise<void>((resolve) => {
+      finishSend = resolve;
+    });
+
+    sendSpy.mockImplementationOnce(async () => {
+      await Promise.resolve();
+      await fetch('/events?batch=1');
+      await pending;
+    });
+
+    fetchSpy.mockImplementation(async () => {
+      clock += 3001;
+
+      return new Response();
+    });
+    await fetch('/trigger');
+    await helpers.wait();
+
+    await fetch('/items');
+    finishSend();
+    await helpers.wait();
+
+    expect(sendSpy).toHaveBeenCalledTimes(2);
+    expect(helpers.getLastPayload(sendSpy).addons['Slow Fetch'].url).toBe(`${location.origin}/items`);
+    hawk.dispose();
+  });
+
+  it('keeps breadcrumb hooks until the last owner disposes', async () => {
+    const { transport } = helpers.createTransport();
+    const first = helpers.createCatcher(transport, { breadcrumbs: {} });
+    const second = helpers.createCatcher(transport, { breadcrumbs: {} });
+
+    helpers.createCatcher(transport).dispose();
+    first.dispose();
+    first.dispose();
+    resolveFetchAfter(100);
+    await fetch('/shared?secret=1');
+    expect(second.breadcrumbs.get()).toMatchObject([{ data: { url: '/shared' } }]);
+    second.dispose();
+    expect(window.fetch).toBe(fetchSpy);
   });
 
   it('continues to honor the URL filter for application requests', async () => {

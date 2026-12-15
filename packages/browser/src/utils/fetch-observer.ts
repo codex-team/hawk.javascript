@@ -17,19 +17,62 @@ interface FetchPatch {
 }
 
 let patch: FetchPatch | undefined;
-let pendingTransportSends = 0;
+const pendingSends = new Set<{ endpoint?: URL }>();
+
+/**
+ * Resolve HTTP collector addresses, falling back to the recursion guard for unknown transports.
+ *
+ * @param endpoint - configured collector or request URL
+ */
+function resolveEndpoint(endpoint?: string): URL | undefined {
+  if (endpoint) {
+    try {
+      const url = new URL(endpoint, document.baseURI);
+
+      if (url.protocol === 'https:' || url.protocol === 'http:') {
+        return url;
+      }
+    } catch {
+      // Invalid endpoint or no browser document.
+    }
+  }
+}
+
+/**
+ * Check the collector origin and path independently of query parameters.
+ *
+ * @param requestUrl - observed fetch URL
+ */
+function isTransportRequest(requestUrl: string): boolean {
+  if (!pendingSends.size) {
+    return false;
+  }
+
+  const url = resolveEndpoint(requestUrl);
+
+  for (const { endpoint } of pendingSends) {
+    if (!endpoint || (url?.origin === endpoint.origin && url.pathname === endpoint.pathname)) {
+      return true;
+    }
+  }
+
+  return false;
+}
 
 /**
  * Tracks custom transport sends until their promises settle, including fetches after an await.
  *
  * @param send - transport's send call
+ * @param collectorEndpoint - HTTP endpoint used by the custom transport
  */
-export async function trackTransportSend<T>(send: () => Promise<T>): Promise<T> {
-  pendingTransportSends++;
+export async function trackTransportSend<T>(send: () => Promise<T>, collectorEndpoint?: string): Promise<T> {
+  const entry = { endpoint: resolveEndpoint(collectorEndpoint) };
+
+  pendingSends.add(entry);
   try {
     return await send();
   } finally {
-    pendingTransportSends--;
+    pendingSends.delete(entry);
   }
 }
 
@@ -61,21 +104,21 @@ function installPatch(): FetchPatch {
   const originalFetch = window.fetch;
   const listeners = new Set<FetchListener>();
 
-  const wrappedFetch: typeof fetch = (...args) => {
+  const wrappedFetch: typeof fetch = function (this: Window | undefined, ...args) {
     if (listeners.size === 0) {
-      return originalFetch.apply(window, args);
+      return originalFetch.apply(this ?? window, args);
     }
 
     const startTime = performance.now();
-    const duringTransportSend = pendingTransportSends > 0;
     const subscribedAtStart = [ ...listeners ];
-    const pending = originalFetch.apply(window, args);
+    const pending = originalFetch.apply(this ?? window, args);
     const request = readRequest(args);
 
-    if (!request) {
+    if (!request || typeof pending?.then !== 'function') {
       return pending;
     }
 
+    const duringTransportSend = isTransportRequest(request.url);
     const notify = (result: Pick<FetchDetails, 'response' | 'error'>): void => {
       const details: FetchDetails = {
         ...request,
@@ -129,12 +172,11 @@ export function onFetch(listener: FetchListener): () => void {
   }
 
   const currentPatch = patch ??= installPatch();
-  const subscription: FetchListener = (details) => listener(details);
 
-  currentPatch.listeners.add(subscription);
+  currentPatch.listeners.add(listener);
 
   return () => {
-    if (currentPatch.listeners.delete(subscription) && currentPatch.listeners.size === 0) {
+    if (currentPatch.listeners.delete(listener) && currentPatch.listeners.size === 0) {
       currentPatch.restore();
       patch = undefined;
     }
