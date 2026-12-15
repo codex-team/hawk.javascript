@@ -561,7 +561,9 @@ export class Sanitizer {
 
     for (const key in data) {
       if (Object.prototype.hasOwnProperty.call(data, key)) {
-        result[key] = Sanitizer.sanitize(data[key], depth, seen);
+        result[key] = SENSITIVE_KEY_REGEX.test(key)
+          ? FILTERED_VALUE_PLACEHOLDER
+          : Sanitizer.sanitize(data[key], depth, seen);
       }
     }
 
@@ -593,6 +595,24 @@ export class Sanitizer {
    * @returns {string} Sanitized string trimmed to the configured length.
    */
   private static sanitizeString(value: string): string {
+    const trimmedValue = value.trimStart();
+
+    if (trimmedValue.startsWith('{') || trimmedValue.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(value);
+
+        if (isPlainObject(parsed) || isArray(parsed)) {
+          const sanitized = Sanitizer.sanitize(parsed);
+
+          return Sanitizer.trimString(
+            typeof sanitized === 'string' ? sanitized : JSON.stringify(sanitized)
+          );
+        }
+      } catch {
+        // Fall through to the text sanitizer for malformed JSON-like strings.
+      }
+    }
+
     return Sanitizer.trimString(sanitizeSensitiveString(value));
   }
   /**
