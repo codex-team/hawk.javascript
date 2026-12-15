@@ -136,7 +136,7 @@ describe('Sanitizer', () => {
         Object.entries(value).forEach(([key, child]) => {
           const normalizedKey = key.toLowerCase();
           const isSensitive = SENSITIVE_DATA_KEYS.includes(
-            normalizedKey as typeof SENSITIVE_DATA_KEYS[number]
+            normalizedKey as (typeof SENSITIVE_DATA_KEYS)[number]
           ) || /^[a-z0-9]+[_-]?token$/i.test(key);
 
           if (isSensitive) {
