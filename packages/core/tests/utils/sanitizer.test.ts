@@ -111,6 +111,65 @@ describe('Sanitizer', () => {
       expect(Sanitizer.sanitize(message)).toBe(message);
     });
 
+    it('parses JSON strings and sanitizes them through object key filtering', () => {
+      const message = '  {"profile":{"email":"tester@example.invalid","name":"Ada"},"password":"secret"}';
+      const sanitized = Sanitizer.sanitize(message) as string;
+
+      expect(JSON.parse(sanitized)).toEqual({
+        profile: { email: '[filtered]', name: 'Ada' },
+        password: '[filtered]',
+      });
+    });
+
+    it('fuzzes JSON.stringify payloads and keeps sanitized results valid JSON', () => {
+      const assertSensitiveValuesAreFiltered = (value: unknown): void => {
+        if (Array.isArray(value)) {
+          value.forEach(assertSensitiveValuesAreFiltered);
+
+          return;
+        }
+
+        if (value === null || typeof value !== 'object') {
+          return;
+        }
+
+        Object.entries(value).forEach(([key, child]) => {
+          const normalizedKey = key.toLowerCase();
+          const isSensitive = SENSITIVE_DATA_KEYS.includes(
+            normalizedKey as typeof SENSITIVE_DATA_KEYS[number]
+          ) || /^[a-z0-9]+[_-]?token$/i.test(key);
+
+          if (isSensitive) {
+            expect(child).toBe('[filtered]');
+          } else {
+            assertSensitiveValuesAreFiltered(child);
+          }
+        });
+      };
+
+      for (let index = 0; index < 100; index++) {
+        const payload = {
+          [SENSITIVE_DATA_KEYS[index % SENSITIVE_DATA_KEYS.length]]: `secret-${index}`,
+          profile: {
+            email: `person-${index}@example.invalid`,
+            name: `User ${index}`,
+          },
+          items: [
+            { token: `token-${index}`, label: `item-${index}` },
+            { password: `password-${index}`, active: index % 2 === 0 },
+          ],
+          user_token: `user-token-${index}`,
+        };
+        const serialized = JSON.stringify(payload);
+        const sanitized = Sanitizer.sanitize(serialized) as string;
+        const parsed = JSON.parse(sanitized);
+
+        assertSensitiveValuesAreFiltered(parsed);
+        expect(parsed.profile.name).toBe(payload.profile.name);
+        expect(parsed.items[0].label).toBe(payload.items[0].label);
+      }
+    });
+
     it('redacts a stringified console object without damaging its JSON syntax', () => {
       const message = 'Variables {"email":"test@example.invalid","password":"secret-value"}';
 
