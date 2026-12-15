@@ -467,6 +467,24 @@ export class Sanitizer {
    * @param seen - Set of already seen objects to prevent circular references
    */
   public static sanitize(data: any, depth = 0, seen = new WeakSet<object>()): any {
+    return Sanitizer.sanitizeInternal(data, depth, seen, true);
+  }
+
+  /**
+   * Sanitizes a value tree and controls whether nested strings are parsed as log text.
+   *
+   * @param data - value to sanitize
+   * @param depth - current recursion depth
+   * @param seen - objects already visited
+   * @param scanStringValues - whether to scan strings for sensitive assignments
+   * @returns Sanitized value.
+   */
+  private static sanitizeInternal(
+    data: any,
+    depth: number,
+    seen: WeakSet<object>,
+    scanStringValues: boolean
+  ): any {
     // Check for circular references on objects and arrays
     if (data !== null && typeof data === 'object') {
       if (seen.has(data)) {
@@ -477,7 +495,7 @@ export class Sanitizer {
 
     // If value is an Array, apply sanitizing for each element
     if (isArray(data)) {
-      return this.sanitizeArray(data, depth + 1, seen);
+      return this.sanitizeArray(data, depth + 1, seen, scanStringValues);
     }
 
     // Check additional handlers provided by env-specific modules or users
@@ -502,12 +520,12 @@ export class Sanitizer {
 
     // If values is an object, do recursive call
     if (isPlainObject(data)) {
-      return Sanitizer.sanitizeObject(data, depth + 1, seen);
+      return Sanitizer.sanitizeObject(data, depth + 1, seen, scanStringValues);
     }
 
     // If values is a string, trim it for max-length
     if (isString(data)) {
-      return Sanitizer.sanitizeString(data);
+      return scanStringValues ? Sanitizer.sanitizeString(data) : Sanitizer.trimString(data);
     }
 
     // If values is a number, boolean and other primitive, leave as is
@@ -521,7 +539,12 @@ export class Sanitizer {
    * @param depth - current depth of recursion
    * @param seen - Set of already seen objects to prevent circular references
    */
-  private static sanitizeArray(arr: any[], depth: number, seen: WeakSet<object>): any[] {
+  private static sanitizeArray(
+    arr: any[],
+    depth: number,
+    seen: WeakSet<object>,
+    scanStringValues: boolean
+  ): any[] {
     // If the maximum length is reached, slice array to max length and add a placeholder
     const length = arr.length;
 
@@ -531,7 +554,7 @@ export class Sanitizer {
     }
 
     return arr.map((item: any) => {
-      return Sanitizer.sanitize(item, depth, seen);
+      return Sanitizer.sanitizeInternal(item, depth, seen, scanStringValues);
     });
   }
 
@@ -545,7 +568,8 @@ export class Sanitizer {
   private static sanitizeObject(
     data: { [key: string]: any },
     depth: number,
-    seen: WeakSet<object>
+    seen: WeakSet<object>,
+    scanStringValues: boolean
   ): Record<string, any> | '<deep object>' | '<big object>' {
     // If the maximum depth is reached, return a placeholder
     if (depth > Sanitizer.maxDepth) {
@@ -563,7 +587,7 @@ export class Sanitizer {
       if (Object.prototype.hasOwnProperty.call(data, key)) {
         result[key] = SENSITIVE_KEY_REGEX.test(key)
           ? FILTERED_VALUE_PLACEHOLDER
-          : Sanitizer.sanitize(data[key], depth, seen);
+          : Sanitizer.sanitizeInternal(data[key], depth, seen, scanStringValues);
       }
     }
 
@@ -602,7 +626,7 @@ export class Sanitizer {
         const parsed = JSON.parse(value);
 
         if (isPlainObject(parsed) || isArray(parsed)) {
-          const sanitized = Sanitizer.sanitize(parsed);
+          const sanitized = Sanitizer.sanitizeInternal(parsed, 0, new WeakSet<object>(), false);
 
           return Sanitizer.trimString(
             typeof sanitized === 'string' ? sanitized : JSON.stringify(sanitized) || ''
