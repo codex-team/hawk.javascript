@@ -477,7 +477,7 @@ export class Sanitizer {
    * @param depth - current recursion depth
    * @param seen - objects already visited
    * @param scanStringValues - whether to scan strings for sensitive assignments
-   * @returns Sanitized value.
+   * @returns {any} Sanitized value.
    */
   private static sanitizeInternal(
     data: any,
@@ -538,6 +538,7 @@ export class Sanitizer {
    * @param arr - array to sanitize
    * @param depth - current depth of recursion
    * @param seen - Set of already seen objects to prevent circular references
+   * @param scanStringValues - whether to scan strings for sensitive assignments
    */
   private static sanitizeArray(
     arr: any[],
@@ -564,6 +565,7 @@ export class Sanitizer {
    * @param data - object to beautify
    * @param depth - current depth of recursion
    * @param seen - Set of already seen objects to prevent circular references
+   * @param scanStringValues - whether to scan strings for sensitive assignments
    */
   private static sanitizeObject(
     data: { [key: string]: any },
