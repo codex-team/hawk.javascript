@@ -2,7 +2,8 @@ import type { CatcherMessage } from './catcher-message';
 import type { HawkInitialSettings } from './hawk-initial-settings';
 import type {
   IssuesOptions,
-  PerformanceIssueThresholdOptions
+  PerformanceIssueThresholdOptions,
+  SlowFetchOptions
 } from './issues';
 import type { Transport } from '@hawk.so/core';
 import type { BreadcrumbsAPI, BreadcrumbStore } from '@hawk.so/core';
@@ -18,6 +19,7 @@ export type {
   HawkInitialSettings,
   IssuesOptions,
   PerformanceIssueThresholdOptions,
+  SlowFetchOptions,
   Transport,
   HawkJavaScriptEvent,
   VueIntegrationData,
