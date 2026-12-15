@@ -183,6 +183,8 @@ export class ConsoleCatcher {
    * @param logEvent - The console log event to be added to the output buffer
    */
   private addToConsoleOutput(logEvent: ConsoleLogEvent): void {
+    logEvent.message = Sanitizer.sanitize(logEvent.message) as string;
+
     if (this.consoleOutput.length >= MAX_LOGS) {
       this.consoleOutput.shift();
     }
