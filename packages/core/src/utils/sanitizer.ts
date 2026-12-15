@@ -25,7 +25,7 @@ const STRUCTURE_DELIMITER = /[,}\]&\r\n]/;
  * Checks whether a character can appear in an unquoted key.
  *
  * @param char - character to check
- * @returns Whether the character can appear in an unquoted key.
+ * @returns {boolean} Whether the character can appear in an unquoted key.
  */
 function isKeyCharacter(char: string | undefined): boolean {
   return char !== undefined && (KEY_CHARACTER.test(char) || char === '[' || char === ']');
@@ -35,7 +35,7 @@ function isKeyCharacter(char: string | undefined): boolean {
  * Checks whether a character is part of an identifier.
  *
  * @param char - character to check
- * @returns Whether the character is part of an identifier.
+ * @returns {boolean} Whether the character is part of an identifier.
  */
 function isWordCharacter(char: string | undefined): boolean {
   return char !== undefined && WORD_CHARACTER.test(char);
@@ -46,7 +46,7 @@ function isWordCharacter(char: string | undefined): boolean {
  *
  * @param source - full source string
  * @param index - character index
- * @returns Whether the apostrophe is inside a word.
+ * @returns {boolean} Whether the apostrophe is inside a word.
  */
 function isApostrophe(source: string, index: number): boolean {
   return source[index] === "'" && isWordCharacter(source[index - 1]) && isWordCharacter(source[index + 1]);
@@ -57,7 +57,7 @@ function isApostrophe(source: string, index: number): boolean {
  *
  * @param source - full source string
  * @param position - index before which to count
- * @returns Number of consecutive backslashes.
+ * @returns {number} Number of consecutive backslashes.
  */
 function precedingBackslashes(source: string, position: number): number {
   let count = 0;
@@ -74,7 +74,7 @@ function precedingBackslashes(source: string, position: number): number {
  * @param source - full source string
  * @param start - opening quote index
  * @param escapedJson - whether the source is escaped JSON
- * @returns Index of the closing quote, or source length if unmatched.
+ * @returns {number} Index of the closing quote, or source length if unmatched.
  */
 function quotedEnd(source: string, start: number, escapedJson = false): number {
   const quote = source[start];
@@ -94,7 +94,7 @@ function quotedEnd(source: string, start: number, escapedJson = false): number {
  *
  * @param source - full source string
  * @param start - first index to inspect
- * @returns Index of the first non-whitespace character.
+ * @returns {number} Index of the first non-whitespace character.
  */
 function skipWhitespace(source: string, start: number): number {
   let index = start;
@@ -112,7 +112,7 @@ function skipWhitespace(source: string, start: number): number {
  * @param source - full source string
  * @param start - first index to inspect
  * @param limit - exclusive end index
- * @returns Index of the boundary, or -1 when none exists.
+ * @returns {number} Index of the boundary, or -1 when none exists.
  */
 function nextSensitiveFieldBoundary(source: string, start: number, limit: number): number {
   for (let index = start; index < limit; index++) {
@@ -147,7 +147,7 @@ function nextSensitiveFieldBoundary(source: string, start: number, limit: number
  * @param source - full source string
  * @param start - value start index
  * @param quoteContext - enclosing quote, if present
- * @returns Index immediately after the value.
+ * @returns {number} Index immediately after the value.
  */
 function valueEnd(source: string, start: number, quoteContext = ''): number {
   let quoteStart = start;
@@ -220,7 +220,7 @@ function valueEnd(source: string, start: number, quoteContext = ''): number {
  * @param source - full source string
  * @param start - value start index
  * @param quoteContext - enclosing quote, if present
- * @returns Index immediately after the header value.
+ * @returns {number} Index immediately after the header value.
  */
 function authorizationValueEnd(source: string, start: number, quoteContext: string): number {
   if (source[start] === '"' || source[start] === "'") {
@@ -248,7 +248,7 @@ function authorizationValueEnd(source: string, start: number, quoteContext: stri
  * @param quoteContext - enclosing quote, if present
  * @param delimiter - assignment delimiter
  * @param isAuthorization - whether this is an Authorization header
- * @returns Redacted representation of the value.
+ * @returns {string} Redacted representation of the value.
  */
 function filteredValue(source: string, start: number, keyQuote: string, quoteContext: string, delimiter: string, isAuthorization: boolean): string {
   let quoteStart = start;
@@ -277,7 +277,7 @@ function filteredValue(source: string, start: number, keyQuote: string, quoteCon
  * Redacts sensitive assignments in one linear scan, even after unmatched quotes.
  *
  * @param source - string that may contain sensitive assignments
- * @returns String with sensitive values replaced.
+ * @returns {string} String with sensitive values replaced.
  */
 function sanitizeSensitiveString(source: string): string {
   let result = '';
@@ -590,7 +590,7 @@ export class Sanitizer {
    * Redact sensitive values embedded in text before trimming it.
    *
    * @param value - string to sanitize
-   * @returns Sanitized string trimmed to the configured length.
+   * @returns {string} Sanitized string trimmed to the configured length.
    */
   private static sanitizeString(value: string): string {
     return Sanitizer.trimString(sanitizeSensitiveString(value));
