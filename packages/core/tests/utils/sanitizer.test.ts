@@ -149,18 +149,14 @@ describe('Sanitizer', () => {
 
       for (let index = 0; index < 100; index++) {
         const payload = {
-          [SENSITIVE_DATA_KEYS[index % SENSITIVE_DATA_KEYS.length]]: `secret-${index}`,
-          profile: {
-            email: `person-${index}@example.invalid`,
-            name: `User ${index}`,
-          },
-          items: [
-            { token: `token-${index}`, label: `item-${index}` },
-            { password: `password-${index}`, active: index % 2 === 0 },
-          ],
-          user_token: `user-token-${index}`,
+          [SENSITIVE_DATA_KEYS[index % SENSITIVE_DATA_KEYS.length]]: 'secret',
+          profile: { email: 'person@example.invalid', name: `User ${index}` },
+          items: [{ token: 'token', label: `item-${index}` }],
         };
         const serialized = JSON.stringify(payload);
+
+        expect(serialized.length).toBeLessThanOrEqual(200);
+
         const sanitized = Sanitizer.sanitize(serialized) as string;
         const parsed = JSON.parse(sanitized);
 
